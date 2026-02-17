@@ -1,0 +1,81 @@
+#!/bin/bash
+# Blob performance test script
+
+set -euo pipefail
+
+# Storage accounts to benchmark
+ACCOUNTS=("incredible3" "baseline2alfred" "infraencryptxyz")
+
+# Container name used in each account
+CONTAINER="experiment"
+
+# Test repetition count
+REPEATS=5
+
+# Output file
+LOGFILE="results.csv"
+TMPDOWNLOAD="/tmp/blob_test_download.bin"
+
+# Test file set (must already exist)
+FILES=(
+  "testfiles/1KB.bin"
+  "testfiles/100KB.bin"
+  "testfiles/1MB.bin"
+  "testfiles/50MB.bin"
+)
+
+# Write CSV header
+echo "timestamp_utc,account,file,filesize_bytes,iteration,upload_ms,download_ms" > "$LOGFILE"
+
+now_ms() {
+  date +%s%3N
+}
+
+# Create container if not exists
+for acc in "${ACCOUNTS[@]}"; do
+  echo "Creating container '$CONTAINER' in $acc"
+  az storage container create \
+    --account-name "$acc" \
+    --name "$CONTAINER" \
+    --auth-mode key >/dev/null 2>&1
+done
+
+# Main loop
+for acc in "${ACCOUNTS[@]}"; do
+  for f in "${FILES[@]}"; do
+    filesize=$(stat -c%s "$f")
+    fname=$(basename "$f")
+
+    for i in $(seq 1 $REPEATS); do
+      ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+      # Upload timing
+      start=$(now_ms)
+      az storage blob upload \
+        --account-name "$acc" \
+        --container-name "$CONTAINER" \
+        --file "$f" \
+        --name "$fname" \
+        --overwrite \
+        --auth-mode key >/dev/null 2>&1
+      end=$(now_ms)
+      upload_ms=$((end-start))
+
+      # Download timing
+      start=$(now_ms)
+      az storage blob download \
+        --account-name "$acc" \
+        --container-name "$CONTAINER" \
+        --name "$fname" \
+        --file "$TMPDOWNLOAD" \
+        --auth-mode key >/dev/null 2>&1
+      end=$(now_ms)
+      download_ms=$((end-start))
+
+      echo "[$ts] $acc $fname ($filesize bytes) run $i => UP:$upload_ms ms DOWN:$download_ms ms"
+      echo "$ts,$acc,$fname,$filesize,$i,$upload_ms,$download_ms" >> "$LOGFILE"
+    done
+  done
+done
+
+echo "Finished. Results stored in $LOGFILE"
